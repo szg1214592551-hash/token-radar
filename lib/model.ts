@@ -172,6 +172,18 @@ export interface BoardRow {
   launch_score_usd: number;
   flags: IntegrityFlag[];
   farm_steps: string[];
+  /** Where this row sits in its own category, by implied value: the category's median implied
+   * value, this row's rank and size in the category, its percentile (0-100), and the effective
+   * multiple (implied mcap per $1 of attributed TVL). All computed from the board itself. */
+  cat_median_implied: number;
+  cat_rank: number;
+  cat_n: number;
+  cat_percentile: number;
+  eff_multiple: number;
+  /** The farm monitoring tier, from snapshot-only signals (see monitorTier): young and growing,
+   * pass-through / stable TVL, or neither — with the reason citing the row's own figures. */
+  monitor_tier: 'hot' | 'attrib' | 'cold';
+  monitor_reason: string;
 }
 
 /** The dashboard's compact view of one row, with farm plans generated in the page. */
@@ -199,6 +211,13 @@ export interface RadarRow {
   launch_signal_reason: string;
   launch_score_usd: number;
   flags: IntegrityFlag[];
+  cat_median_implied: number;
+  cat_rank: number;
+  cat_n: number;
+  cat_percentile: number;
+  eff_multiple: number;
+  monitor_tier: 'hot' | 'attrib' | 'cold';
+  monitor_reason: string;
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value, not a model's. */
@@ -396,6 +415,43 @@ export function launchSignal(p: SnapshotProtocol, age: number | null): { signal:
   ];
   drivers.sort((a, b) => a[0] - b[0]);
   return { signal, reason: drivers[0]![1] };
+}
+
+/** The farm monitoring tier: which rows deserve a closer watch, from snapshot-only signals.
+ * hot is young (<180 days) and growing (7-day TVL up) — the launch window is still open and
+ * money is flowing in. attrib is a pass-through or stable row (TVL halved): judge the net
+ * value, not the headline TVL. cold is everything else, with the reason naming the binding
+ * fact (money leaving, an old listing, or a thin signal). The reason always cites the row's
+ * own figures, never a field the snapshot does not carry — there is no incentive program,
+ * audit status or launch date in the sealed snapshot, so no tier ever claims one. */
+export function monitorTier(
+  p: SnapshotProtocol,
+  age: number | null,
+): { tier: 'hot' | 'attrib' | 'cold'; reason: string } {
+  const ch = p.change_7d;
+  const attrib = attributionFor(p);
+  if (ch !== null && ch > 0 && age !== null && age < 180) {
+    return { tier: 'hot', reason: `7d +${ch.toFixed(1)}% and ${age} days old — young and growing, watch the launch window.` };
+  }
+  if (attrib.multiplier === 0.5) {
+    return {
+      tier: 'attrib',
+      reason: `TVL is ${attrib.kind === 'pass-through' ? 'pass-through capital' : 'a stable asset'} (×0.5) — judge the net value, not the headline TVL.`,
+    };
+  }
+  if (ch !== null && ch <= 0) {
+    return { tier: 'cold', reason: `7d ${ch.toFixed(1)}% — money is leaving.` };
+  }
+  if (age !== null && age >= 730) {
+    return { tier: 'cold', reason: `${age} days with no token — the launch window has narrowed.` };
+  }
+  if (ch !== null && ch > 0) {
+    return { tier: 'cold', reason: `7d +${ch.toFixed(1)}% but ${age === null ? 'age unknown' : age + ' days old'} — growing, but no longer new.` };
+  }
+  if (ch === null) {
+    return { tier: 'cold', reason: 'No 7-day change reported — thin signal.' };
+  }
+  return { tier: 'cold', reason: 'Age unknown — thin signal.' };
 }
 
 /** The maturity multiplier for an age in days (null: the unknown-age default). */
@@ -790,11 +846,28 @@ export function buildBoard(snapshot: Snapshot, fitted: FittedModel, model: Model
     return { p, ...v };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
+  // Where each row sits in its own category, by implied value: the category's median implied
+  // value and each row's rank in it. Categories are the snapshot's own labels, never invented.
+  const catRows = new Map<string, Array<{ slug: string; implied: number }>>();
+  for (const s of scored) {
+    const key = s.p.category ?? 'Other';
+    const list = catRows.get(key) ?? [];
+    list.push({ slug: s.p.slug, implied: s.implied });
+    catRows.set(key, list);
+  }
+  const catStat = new Map<string, { median: number; n: number; rankOf: Map<string, number> }>();
+  for (const [cat, list] of catRows) {
+    const sorted = [...list].sort((a, b) => b.implied - a.implied || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+    catStat.set(cat, { median: median(list.map((r) => r.implied)), n: list.length, rankOf: new Map(sorted.map((r, i) => [r.slug, i + 1])) });
+  }
   return scored.map((s, i) => {
     const flags = integrityFlags(s.p, s.age);
     const im = integrityMult(flags);
     const sig = launchSignal(s.p, s.age);
     const score = Math.max(1, Math.round(s.implied * im * sig.signal));
+    const cs = catStat.get(s.p.category ?? 'Other')!;
+    const crank = cs.rankOf.get(s.p.slug)!;
+    const mon = monitorTier(s.p, s.age);
     return {
       rank: i + 1,
       slug: s.p.slug,
@@ -827,6 +900,13 @@ export function buildBoard(snapshot: Snapshot, fitted: FittedModel, model: Model
       launch_score_usd: score,
       flags,
       farm_steps: farmSteps(s.p, s.age, i + 1).map(stepText),
+      cat_median_implied: Math.round(cs.median),
+      cat_rank: crank,
+      cat_n: cs.n,
+      cat_percentile: Math.round((1 - (crank - 1) / cs.n) * 100),
+      eff_multiple: round4(s.implied / (s.p.tvl_usd * s.attributionMult)),
+      monitor_tier: mon.tier,
+      monitor_reason: mon.reason,
     };
   });
 }
@@ -876,6 +956,13 @@ export function radarRow(row: BoardRow): RadarRow {
     launch_signal_reason: row.launch_signal_reason,
     launch_score_usd: row.launch_score_usd,
     flags: row.flags,
+    cat_median_implied: row.cat_median_implied,
+    cat_rank: row.cat_rank,
+    cat_n: row.cat_n,
+    cat_percentile: row.cat_percentile,
+    eff_multiple: row.eff_multiple,
+    monitor_tier: row.monitor_tier,
+    monitor_reason: row.monitor_reason,
   };
 }
 
