@@ -31,10 +31,6 @@
     return (days / 365).toFixed(1) + 'y';
   }
   function fmtMult(n) { return n.toFixed(2) + '×'; }
-  function fmtRange(n, factor) {
-    if (n === null || n === undefined) return '—';
-    return fmtUsd(n / factor) + '–' + fmtUsd(n * factor);
-  }
   function fmtSig(n) { return Math.round(n * 100) + '%'; }
 
   function el(tag, attrs) {
@@ -237,7 +233,7 @@
         el('div', { class: 'fact' }, el('span', { text: 'Two runs, same bytes' }), el('b', { text: 'verified' }))),
       el('div', { class: 'model-strip' },
         el('div', { class: 'equation', text: 'implied mcap = TVL × multiple(category) × attribution × (1 + growth × 1.50) × (0.50 + min(age, 1095) / 1095 × 0.50)' }),
-        el('p', { class: 'small', text: 'Multiple fitted from ' + DATA.validation.n_live + ' live-token protocols in this snapshot (global median ' + DATA.fitted.global_multiple.toFixed(2) + '×). Held out: this model ' + DATA.validation.final_test_err.toFixed(2) + ' vs the starter\u2019s flat 0.25 at ' + DATA.validation.starter_test_err.toFixed(2) + ' median log error; TVL alone explains R² = ' + DATA.validation.loglog_r2.toFixed(2) + ' of log market cap — TVL alone would miss 81% of the signal, which is why radar-2 adds growth, age and category shrinkage. A multiple is a benchmark, not a prediction.' })));
+        el('p', { class: 'small', text: 'Multiple fitted from ' + DATA.validation.n_live + ' live-token protocols in this snapshot (global median ' + DATA.fitted.global_multiple.toFixed(2) + '×). Held out: this model ' + DATA.validation.final_test_err.toFixed(2) + ' vs the starter\u2019s flat 0.25 at ' + DATA.validation.starter_test_err.toFixed(2) + ' median log error — ' + ((DATA.validation.starter_test_err - DATA.validation.final_test_err) / DATA.validation.starter_test_err * 100).toFixed(1) + '% lower; TVL alone explains R² = ' + DATA.validation.loglog_r2.toFixed(2) + ' of log market cap — TVL alone would miss 81% of the signal, which is why radar-2 adds growth, age and category shrinkage. A multiple is a benchmark, not a prediction.' })));
   }
 
   function topCards() {
@@ -246,20 +242,24 @@
       el('h2', { text: 'Top 10 by launch score' }),
       el('p', { class: 'muted', text: 'Launch score = implied mcap × integrity discount × launch signal. Ranks are the board\u2019s ranks by implied mcap; the order here is the score. The full table is below.' }),
       el('div', { class: 'card-grid' }, top.map(function (r) {
+        var ratio = r.implied_value_usd / r.cat_median_implied;
+        var ratioTxt = ratio >= 10 ? ratio.toFixed(0) : ratio.toFixed(1);
+        var scoreEq = 'Launch score ' + fmtUsd(r.launch_score_usd) + ' = ' + fmtUsd(r.implied_value_usd) + (r.integrity_multiplier < 1 ? ' × ' + r.integrity_multiplier.toFixed(2) + ' integrity' : '') + ' × ' + fmtSig(r.launch_signal) + ' signal';
         return el('article', { class: 'card', tabindex: '0', onclick: function () { openDetail(r.slug); }, onkeydown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(r.slug); } } },
           el('div', { class: 'card-rank', text: '#' + r.rank }),
           el('h3', { text: r.name }),
           el('div', { class: 'card-value', text: fmtUsd(r.implied_value_usd) }),
-          el('div', { class: 'card-score', text: 'Launch score ' + fmtUsd(r.launch_score_usd) + ' · signal ' + fmtSig(r.launch_signal) }),
+          el('div', { class: 'card-score', text: scoreEq }),
+          el('div', { class: 'card-anchor', text: '#' + r.cat_rank + ' of ' + r.cat_n + ' in ' + (r.category || 'Other') + ' · ' + ratioTxt + '× the category median' }),
           el('div', { class: 'card-reason', text: r.launch_signal_reason }),
-          el('div', { class: 'card-tags' }, flagBadges(r)));
+          el('div', { class: 'card-tags' }, [el('span', { class: 'badge eff', text: r.eff_multiple.toFixed(2) + '× per $1 TVL' })].concat(flagBadges(r))));
       })));
   }
 
   function howToRead() {
     return el('details', { class: 'howto' },
       el('summary', { text: 'How to read this' }),
-      el('p', null, el('span', { text: 'A multiple is a benchmark, not a prediction. The implied mcap is what a token would be worth if the protocol\u2019s record stayed as it is, fitted from the ' }), el('b', { text: String(DATA.validation.n_live) + ' live-token protocols' }), el('span', { text: ' in this same snapshot. On held-out live tokens the model is typically ' }), el('b', { text: DATA.validation.median_factor_off.toFixed(1) + '× off' }), el('span', { text: ' — so read every implied mcap as a magnitude (see the range in each detail view), not a price. “Records no token” means the protocol\u2019s DefiLlama record carries no token; it is not proof it has none.' })),
+      el('p', null, el('span', { text: 'A multiple is a benchmark, not a prediction. The implied mcap is what a token would be worth if the protocol\u2019s record stayed as it is, fitted from the ' }), el('b', { text: String(DATA.validation.n_live) + ' live-token protocols' }), el('span', { text: ' in this same snapshot. On held-out live tokens the model is typically ' }), el('b', { text: DATA.validation.median_factor_off.toFixed(1) + '× off' }), el('span', { text: ' — about half the estimates landed within that factor of the actual market cap — so read every implied mcap as a magnitude, and use each row\u2019s place in its own category as the anchor, not a price. “Records no token” means the protocol\u2019s DefiLlama record carries no token; it is not proof it has none.' })),
       el('p', null, el('span', { text: 'The launch score is the page\u2019s sort key: implied mcap × integrity discount × launch signal. The integrity discount (spike 0.65, new-and-large 0.85, thin signal 0.90, age unknown 0.95) marks rows whose own figures deserve a second look. The launch signal is a disclosed heuristic from snapshot-only signals — age band, 7-day growth band, TVL band and chain count — and the board\u2019s ranks stay by implied mcap, as the gate requires. Switch the sort back to implied mcap any time.' })));
   }
 
@@ -298,6 +298,7 @@
             el('li', null, el('b', { text: 'Starter\u2019s flat 0.25, held out: ' + v.starter_test_err.toFixed(2) })),
             el('li', null, el('b', { text: 'TVL alone explains R² = ' + v.loglog_r2.toFixed(2) + ' of log market cap (slope ' + v.loglog_slope.toFixed(2) + ')' }))),
           el('p', { class: 'small', text: 'TVL alone would miss 81% of the signal — that is why radar-2 adds growth, age and category shrinkage. Read honestly: a multiple is a benchmark, not a prediction. The board ranks by it anyway, because a launch\u2019s worth has to start from the record the protocol actually has.' }),
+          el('p', { class: 'small', text: 'In the held-out test, about half the estimates landed within ' + v.median_factor_off.toFixed(1) + '× of the actual market cap — that is the typical error magnitude, not a per-row prediction interval, so each detail view shows the row\u2019s place in its own category (rank and percentile) and its effective multiple (implied mcap per $1 of attributed TVL) as the anchor instead.' }),
           el('h3', { text: 'Ablation — same 40 test rows, median log error (lower is better)' }),
           el('ul', null,
             el('li', null, el('b', { text: 'This model (growth ×1.50): ' + v.final_test_err.toFixed(3) })),
@@ -316,6 +317,8 @@
             el('li', null, el('b', { text: 'Thin signal' }), el('span', { text: ': no 7-day change reported — ×0.90' })),
             el('li', null, el('b', { text: 'Age unknown' }), el('span', { text: ': no listing date recorded — ×0.95' }))),
           el('p', { class: 'small', text: 'The discount applies to the launch score, never to the implied mcap. Click a flag in a detail view for its rule, its raw figure and the snapshot date.' }),
+          el('h3', { text: 'Category anchor and monitoring tiers' }),
+          el('p', { class: 'small', text: 'Every row also carries its place in its own category — rank, percentile and how many times the category median its implied value is — and its effective multiple (implied mcap per $1 of attributed TVL), so a value can be read against its own peers instead of the whole board. The farm section tags each row by monitoring tier from snapshot-only signals: PRIORITY WATCH is under 180 days old with 7-day TVL up; PASS-THROUGH WATCH is a halved (×0.5) row; everything else is LOW PRIORITY, with the reason naming the binding figure. No incentive program is recorded in the snapshot, so no tier claims one.' }),
           el('h3', { text: 'Known snapshot quirks' }),
           el('p', { class: 'small', text: 'USDD and Bittensor dTAO record no token in this snapshot although their tokens trade in the real world; the house\u2019s own watchlist keeps them, so the board follows the snapshot, as the house rule requires — “records no token” is never proof it has none. The snapshot carries no fees or revenue field, so no fees-based second model is possible from the sealed data alone. The snapshot carries market cap only, never FDV, so every implied value is an implied market cap.' }))));
   }
@@ -482,7 +485,6 @@
     var g = r.change_7d === null ? 0 : Math.min(120, Math.max(-60, r.change_7d));
     var liveSame = DATA.live.filter(function (x) { return x.category === r.category; }).slice(0, 3);
     var multSrc = r.multiple_source === 'global median' ? 'the global median' : 'its category\u2019s fitted median';
-    var factor = DATA.validation.median_factor_off;
     var chain = chainOf(r);
     var capital = capitalFor(r, chain);
     var gasMid = gasUsdMid(chain);
@@ -523,8 +525,8 @@
         el('dl', { class: 'kv' },
           el('dt', { text: 'Gas for 6 transactions' }), el('dd', null, gasOut),
           el('dt', { text: 'Wear (gas / capital)' }), el('dd', null, wearOut),
-          el('dt', { text: 'Breakeven airdrop value' }), el('dd', null, evenOut)),
-        el('p', { class: 'small', text: 'Formula: 6 transactions × ' + fmtUsd(gasMid) + ' gas on ' + chain + '. The snapshot records no farmer count and no allocation, so an expected airdrop value cannot be computed from it — the breakeven above is the only honest number: the claim must be worth at least the gas it cost. Implied mcap for context: ' + fmtUsd(r.implied_value_usd) + '.' }));
+          el('dt', { text: 'Gas cost to cover' }), el('dd', null, evenOut)),
+        el('p', { class: 'small', text: 'Formula: 6 transactions × ' + fmtUsd(gasMid) + ' gas on ' + chain + '. The snapshot records no farmer count and no allocation, so an expected airdrop value cannot be computed from it — the gas cost above is the only honest number: the claim must be worth at least the gas it cost. Implied mcap for context: ' + fmtUsd(r.implied_value_usd) + '.' }));
     }
     return el('section', { class: 'detail', 'aria-label': 'Protocol detail' },
       el('div', { class: 'detail-head' },
@@ -535,7 +537,12 @@
       el('div', { class: 'hero' },
         el('div', { class: 'hero-value', text: '~' + fmtUsd(r.implied_value_usd) }),
         el('p', { class: 'hero-chain', text: fmtUsd(r.tvl_usd) + ' TVL × ' + r.multiple.toFixed(2) + '× × ' + r.attribution_multiplier.toFixed(1) + ' attribution → ' + fmtUsd(base) + ' base × ' + r.growth_multiplier.toFixed(2) + ' growth × ' + r.maturity_multiplier.toFixed(2) + ' maturity' }),
-        el('p', { class: 'hero-range', text: 'Typical range ' + fmtRange(r.implied_value_usd, factor) + ' — the model is typically ' + factor.toFixed(1) + '× off, so read this as a magnitude, not a price. A multiple is a benchmark, not a prediction.' })),
+        el('div', { class: 'pct' },
+          el('div', { class: 'bar-row' },
+            el('span', { class: 'lbl', text: 'In its category' }),
+            el('span', { class: 'bar' }, el('i', { style: 'width:' + r.cat_percentile + '%' })),
+            el('span', { class: 'val', text: '#' + r.cat_rank + ' of ' + r.cat_n + ' · ' + r.cat_percentile + 'th percentile' })),
+          el('p', { class: 'hero-range', text: 'A multiple is a benchmark, not a prediction — read this as a magnitude, not a price.' }))),
       el('p', { class: 'muted' }, el('span', { text: (r.category || 'Other') + ' · ' + r.chains.slice(0, 3).join(', ') + (r.chains.length > 3 ? ' +' + (r.chains.length - 3) : '') + ' · listed ' + (r.listed_at || 'date unknown') + ' · snapshot ' + DATA.as_of + '. This protocol records no token.' })),
       el('div', { class: 'detail-grid' },
         el('div', null,
@@ -545,7 +552,7 @@
             el('dt', { text: 'Multiple' }), el('dd', { text: fmtMult(r.multiple) + ' (' + multSrc + (r.multiple_capped ? ', at the 1.5× cap' : '') + ')' }),
             el('dt', { text: 'Attribution' }), el('dd', { text: r.attribution === 'attributed' ? 'attributed ×1.0' : r.attribution === 'pass-through' ? 'pass-through TVL ×0.5' : 'stable asset ×0.5' }),
             el('dt', { text: 'Base' }), el('dd', { text: fmtUsd(base) }),
-            el('dt', { text: '7-day growth' }), el('dd', { text: fmtPct(r.change_7d) + ' → growth ×' + r.growth_multiplier.toFixed(2) }),
+            el('dt', { text: '7-day growth' }), el('dd', { text: (r.change_7d === null ? '— (no data — model uses 0%)' : fmtPct(r.change_7d)) + ' → growth ×' + r.growth_multiplier.toFixed(2) }),
             el('dt', { text: 'Age' }), el('dd', { text: fmtAge(r.age_days) + ' → maturity ×' + r.maturity_multiplier.toFixed(2) }),
             el('dt', { text: 'Implied mcap' }), el('dd', { text: '~' + fmtUsd(r.implied_value_usd) }),
             el('dt', { text: 'Integrity discount' }), el('dd', { text: '×' + r.integrity_multiplier.toFixed(2) }),
@@ -577,6 +584,7 @@
             : r.flags.map(flagDetail),
           el('h3', { text: 'Farm plan' }),
           el('p', { class: 'small' }, el('b', { text: r.rank <= 20 ? 'Protocol-specific plan. ' : 'Category template. ' }), el('span', { text: 'No incentive program is recorded in the sealed snapshot for this protocol — verify on the protocol\u2019s own page before depositing. Watch: its points page, its 7-day TVL, and new chains.' })),
+          el('p', { class: 'small' }, el('span', { class: 'badge ' + (r.monitor_tier === 'hot' ? 'watch' : r.monitor_tier === 'attrib' ? 'pass' : 'flag-thin'), text: r.monitor_tier === 'hot' ? 'PRIORITY WATCH' : r.monitor_tier === 'attrib' ? 'PASS-THROUGH WATCH' : 'LOW PRIORITY' }), el('span', { text: ' ' + r.monitor_reason })),
           el('h3', { text: 'Golden path — the 3 steps that matter' }),
           el('ol', { class: 'steps golden' }, golden.map(function (s) {
             var costAt = s.indexOf(' Cost: ');
